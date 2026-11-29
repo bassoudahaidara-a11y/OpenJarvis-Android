@@ -38,8 +38,7 @@ jobs:
           targets: aarch64-linux-android
 
       # GitHub-hosted Ubuntu runners already include the Android SDK.
-      # Avoid setup-android's legacy "tools" package installation, which
-      # fails because that obsolete package no longer exists in sdkmanager.
+      # Avoid setup-android's legacy "tools" package installation.
       - name: Install Android SDK components
         run: |
           echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
@@ -68,8 +67,33 @@ jobs:
         working-directory: frontend
         run: npm run tauri android build -- --apk --target aarch64
 
-      - name: Upload APK artifact
-        if: always()
+      - name: Sign APK for direct installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_DIR="frontend/src-tauri/gen/android/app/build/outputs/apk"
+          UNSIGNED_APK="$(find "$APK_DIR" -type f -name '*unsigned.apk' -print -quit)"
+          test -n "$UNSIGNED_APK"
+          KEYSTORE="$RUNNER_TEMP/openjarvis-debug.keystore"
+          keytool -genkeypair -v \
+            -keystore "$KEYSTORE" \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$APKSIGNER" sign \
+            --ks "$KEYSTORE" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out "${UNSIGNED_APK%-unsigned.apk}.apk" \
+            "$UNSIGNED_APK"
+          "$APKSIGNER" verify "${UNSIGNED_APK%-unsigned.apk}.apk"
+          rm "$UNSIGNED_APK"
+
+      - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: OpenJarvis-Android-APK
